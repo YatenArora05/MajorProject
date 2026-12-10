@@ -45,7 +45,7 @@ class Tender(UUIDTimestamped):
     __tablename__ = "tender"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('draft', 'criteria_review', 'criteria_locked', 'bids_uploaded', 'evaluating', 'done')",
+            "status IN ('draft','criteria_review','criteria_locked','bids_uploaded','evaluating','done')",
             name="status_values",
         ),
         CheckConstraint("offer_validity_days IS NULL OR offer_validity_days >= 0", name="offer_validity_nonnegative"),
@@ -92,6 +92,7 @@ class Tender(UUIDTimestamped):
     bidders: Mapped[list[Bidder]] = relationship(back_populates="tender", cascade="all, delete-orphan", passive_deletes=True)
     chunks: Mapped[list[Chunk]] = relationship(back_populates="tender", cascade="all, delete-orphan", passive_deletes=True)
     evaluations: Mapped[list[Evaluation]] = relationship(back_populates="tender", cascade="all, delete-orphan", passive_deletes=True)
+    extraction_jobs: Mapped[list[ExtractionJob]] = relationship(back_populates="tender", cascade="all, delete-orphan", passive_deletes=True)
 
 
 class TenderItem(UUIDTimestamped):
@@ -121,8 +122,16 @@ class Consignee(UUIDTimestamped):
 class Criterion(UUIDTimestamped):
     __tablename__ = "criterion"
     __table_args__ = (
-        CheckConstraint("type IN ('numeric_threshold', 'date_validity', 'document_required', 'boolean_declaration', 'descriptive')", name="type_values"),
-        CheckConstraint("applies_to IN ('bidder', 'oem', 'bidder_or_oem')", name="applies_to_values"),
+        CheckConstraint(
+            "type IN ('numeric_threshold','date_validity','document_required',"
+            "'boolean_declaration','descriptive','experience')",
+            name="type_values",
+        ),
+        CheckConstraint("applies_to IN ('bidder','oem','bidder_or_oem')", name="applies_to_values"),
+        CheckConstraint(
+            "review_status IN ('pending_review','approved','rejected','needs_review')",
+            name="review_status_values",
+        ),
         UniqueConstraint("tender_id", "position", name="uq_criterion_tender_position"),
     )
 
@@ -132,6 +141,8 @@ class Criterion(UUIDTimestamped):
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     group_name: Mapped[str | None] = mapped_column(Text)
+    # category is a free-text label: FINANCIAL, EXPERIENCE, TECHNICAL, LEGAL, DOCUMENT, OTHER
+    category: Mapped[str | None] = mapped_column(Text)
     type: Mapped[str] = mapped_column(Text, nullable=False)
     operator: Mapped[str | None] = mapped_column(Text)
     threshold_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
@@ -143,6 +154,7 @@ class Criterion(UUIDTimestamped):
     source_page: Mapped[int | None] = mapped_column(Integer)
     source_quote: Mapped[str | None] = mapped_column(Text)
     locked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sql_text("false"))
+    review_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending_review")
     embedding: Mapped[list[float] | None] = mapped_column(Vector(1024))
     tender: Mapped[Tender] = relationship(back_populates="criteria")
     results: Mapped[list[CriterionResult]] = relationship(back_populates="criterion", passive_deletes=True)
@@ -151,7 +163,7 @@ class Criterion(UUIDTimestamped):
 class SpecRequirement(UUIDTimestamped):
     __tablename__ = "spec_requirement"
     __table_args__ = (
-        CheckConstraint("comparison_mode IN ('exact', 'in_list', 'numeric_gte', 'ordered_gte', 'boolean')", name="comparison_mode_values"),
+        CheckConstraint("comparison_mode IN ('exact','in_list','numeric_gte','ordered_gte','boolean')", name="comparison_mode_values"),
     )
 
     tender_item_id: Mapped[UUID] = mapped_column(ForeignKey("tender_item.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -181,7 +193,7 @@ class RequiredDocument(UUIDTimestamped):
 class Bidder(UUIDTimestamped):
     __tablename__ = "bidder"
     __table_args__ = (
-        CheckConstraint("status IN ('created', 'uploaded', 'processing', 'ready', 'failed')", name="status_values"),
+        CheckConstraint("status IN ('created','uploaded','processing','ready','failed')", name="status_values"),
         UniqueConstraint("tender_id", "company_name", name="uq_bidder_tender_company"),
         UniqueConstraint("tender_id", "id", name="uq_bidder_tender_id"),
     )
@@ -203,7 +215,7 @@ class Bidder(UUIDTimestamped):
 class Submission(UUIDTimestamped):
     __tablename__ = "submission"
     __table_args__ = (
-        CheckConstraint("status IN ('uploaded', 'extracting', 'parsing', 'indexing', 'ready', 'failed')", name="status_values"),
+        CheckConstraint("status IN ('uploaded','extracting','parsing','indexing','ready','failed')", name="status_values"),
         UniqueConstraint("bidder_id", "sha256", name="uq_submission_bidder_sha256"),
     )
 
@@ -221,13 +233,13 @@ class Submission(UUIDTimestamped):
 class Document(UUIDTimestamped):
     __tablename__ = "document"
     __table_args__ = (
-        CheckConstraint("owner_type IN ('tender', 'bidder')", name="owner_type_values"),
+        CheckConstraint("owner_type IN ('tender','bidder')", name="owner_type_values"),
         CheckConstraint(
             "(owner_type = 'tender' AND tender_id IS NOT NULL AND bidder_id IS NULL) OR "
             "(owner_type = 'bidder' AND bidder_id IS NOT NULL AND tender_id IS NULL)",
             name="owner_matches_fk",
         ),
-        CheckConstraint("status IN ('uploaded', 'parsing', 'parsed', 'failed')", name="status_values"),
+        CheckConstraint("status IN ('uploaded','parsing','parsed','failed')", name="status_values"),
         UniqueConstraint("id", "bidder_id", name="uq_document_id_bidder"),
     )
 
@@ -295,7 +307,7 @@ class Chunk(UUIDTimestamped):
 
 class Evaluation(UUIDTimestamped):
     __tablename__ = "evaluation"
-    __table_args__ = (CheckConstraint("status IN ('queued', 'running', 'completed', 'failed')", name="status_values"),)
+    __table_args__ = (CheckConstraint("status IN ('queued','running','completed','failed')", name="status_values"),)
 
     tender_id: Mapped[UUID] = mapped_column(ForeignKey("tender.id", ondelete="CASCADE"), nullable=False, index=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="queued")
@@ -315,8 +327,8 @@ class Evaluation(UUIDTimestamped):
 class CriterionResult(UUIDTimestamped):
     __tablename__ = "criterion_result"
     __table_args__ = (
-        CheckConstraint("verdict IN ('met', 'not_met', 'partial', 'needs_review', 'not_applicable')", name="verdict_values"),
-        CheckConstraint("override_verdict IS NULL OR override_verdict IN ('met', 'not_met', 'partial', 'needs_review', 'not_applicable')", name="override_verdict_values"),
+        CheckConstraint("verdict IN ('met','not_met','partial','needs_review','not_applicable')", name="verdict_values"),
+        CheckConstraint("override_verdict IS NULL OR override_verdict IN ('met','not_met','partial','needs_review','not_applicable')", name="override_verdict_values"),
         CheckConstraint("confidence IS NULL OR (confidence >= 0 AND confidence <= 1)", name="confidence_range"),
         CheckConstraint("override_verdict IS NULL OR override_reason IS NOT NULL", name="override_requires_reason"),
         UniqueConstraint("evaluation_id", "criterion_id", "bidder_id", name="uq_criterion_result_evaluation_criterion_bidder"),
@@ -345,8 +357,8 @@ class CriterionResult(UUIDTimestamped):
 class SpecResult(UUIDTimestamped):
     __tablename__ = "spec_result"
     __table_args__ = (
-        CheckConstraint("verdict IN ('met', 'not_met', 'partial', 'needs_review', 'not_applicable')", name="verdict_values"),
-        CheckConstraint("override_verdict IS NULL OR override_verdict IN ('met', 'not_met', 'partial', 'needs_review', 'not_applicable')", name="override_verdict_values"),
+        CheckConstraint("verdict IN ('met','not_met','partial','needs_review','not_applicable')", name="verdict_values"),
+        CheckConstraint("override_verdict IS NULL OR override_verdict IN ('met','not_met','partial','needs_review','not_applicable')", name="override_verdict_values"),
         CheckConstraint("confidence IS NULL OR (confidence >= 0 AND confidence <= 1)", name="confidence_range"),
         CheckConstraint("override_verdict IS NULL OR override_reason IS NOT NULL", name="override_requires_reason"),
         UniqueConstraint("evaluation_id", "spec_requirement_id", "bidder_id", name="uq_spec_result_evaluation_spec_bidder"),
@@ -369,6 +381,23 @@ class SpecResult(UUIDTimestamped):
     overridden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     evaluation: Mapped[Evaluation] = relationship(back_populates="spec_results")
     spec_requirement: Mapped[SpecRequirement] = relationship(back_populates="results")
+
+
+class ExtractionJob(UUIDTimestamped):
+    __tablename__ = "extraction_job"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','processing','completed','failed')", name="status_values"),
+    )
+
+    tender_id: Mapped[UUID] = mapped_column(ForeignKey("tender.id", ondelete="CASCADE"), nullable=False, index=True)
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("document.id", ondelete="CASCADE"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    criteria_extracted: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_message: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tender: Mapped[Tender] = relationship(back_populates="extraction_jobs")
+    document: Mapped[Document] = relationship()
 
 
 class AuditLog(UUIDTimestamped):
@@ -394,5 +423,5 @@ def reject_sensitive_audit_content(_mapper: Any, _connection: Any, target: Audit
 __all__ = [
     "User", "Tender", "TenderItem", "Consignee", "Criterion", "SpecRequirement",
     "RequiredDocument", "Bidder", "Submission", "Document", "DocumentPage", "Chunk",
-    "Evaluation", "CriterionResult", "SpecResult", "AuditLog",
+    "Evaluation", "CriterionResult", "SpecResult", "ExtractionJob", "AuditLog",
 ]

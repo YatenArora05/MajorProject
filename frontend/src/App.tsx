@@ -35,6 +35,7 @@ import {
   CriteriaPage,
   DashboardPage,
   EvaluationPage,
+  BidderExperiencePage,
   LoginPage,
   NewTenderPage,
   ProtectedLayout,
@@ -118,6 +119,7 @@ export default function App() {
       <Route index element={<Navigate to="/dashboard" replace />} />
       <Route path="/dashboard" element={<DashboardPage />} />
       <Route path="/tenders" element={<TendersPage />} />
+      <Route path="/bidder-experience" element={<BidderExperiencePage />} />
       <Route path="/tenders/new" element={<NewTenderPage />} />
       <Route path="/tenders/:tenderId" element={<TenderWorkspaceLayout />}>
         <Route index element={<Navigate to="circular" replace />} />

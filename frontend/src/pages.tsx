@@ -1,6 +1,7 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+﻿import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { ExtractionWorkspace } from "@/components/ExtractionWorkspace";
 import {
   Activity,
   ArrowDown,
@@ -8,22 +9,16 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
-  ChevronRight,
-  CircleAlert,
   CircleHelp,
   ClipboardCheck,
   Clock3,
   FileArchive,
   FileCheck2,
-  FileText,
-  Folder,
   FolderOpen,
   LockKeyhole,
   LogIn,
   Plus,
   Search,
-  ShieldCheck,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,15 +39,17 @@ import {
   type ShellNavItem,
   type Status,
 } from "@/components/design-system";
-import { api, type Bidder, type BidderFile, type Criterion, type EvaluationResult, type Operator, type Tender, type TenderStatus } from "@/lib/api";
+import { api, experienceApi, type Bidder, type ExperienceEvaluationRow, type EvaluationResult, type Tender, type TenderStatus } from "@/lib/api";
 import { queryKeys } from "@/lib/query";
 
 const navItems: ShellNavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: Activity },
   { label: "Tenders", href: "/tenders", icon: FolderOpen },
+  { label: "Bidder experience", href: "/bidder-experience", icon: FileArchive },
 ];
 
 const surface = "rounded-lg border border-[#262626] bg-[#090909]";
+const evaluationHeaders = ["S.No.", "Bidder Name", "Make / Company", "MSE", "MAF/OEM Certificate", "OEM MII (Local Content)", "EMD / (Vendor Assessment Report)", "OEM / ATC > 153 lakhs", "Experience (03 Years)", "Bid Qty (80 % of current bid) i.e., 24", "Technical Specifications Compliance", "Overall Status (ATS/NTS)", "Remarks"];
 const fieldClass = "h-10 w-full rounded-md border border-[#303030] bg-[#111] px-3 text-sm text-[#FAFAFA] outline-none transition placeholder:text-[#525252] focus:border-[#737373] focus:ring-2 focus:ring-white/10";
 const labelClass = "mb-1.5 block text-[11px] font-medium text-[#A3A3A3]";
 const iconButton = "inline-flex size-8 items-center justify-center rounded-md text-[#737373] transition hover:bg-[#1a1a1a] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30";
@@ -176,89 +173,97 @@ export function TenderWorkspaceLayout() {
 export function TenderCircularPage() {
   const { tender } = useTenderOutlet();
   const navigate = useNavigate();
-  const invalidateTender = useInvalidateTender();
-  const [file, setFile] = useState<File[]>([]);
-  const mutation = useMutation({ mutationFn: async () => file[0] ? api.uploadCircular(tender.id, file[0].name) : api.getTender(tender.id), onSuccess: (updated) => { invalidateTender(updated); navigate(`/tenders/${tender.id}/criteria`); } });
-    return <ScreenFrame><PageHeader eyebrow="Step 1 of 5" title="Upload the tender circular" description="Upload the official invitation or circular. The criteria below are mock extracted data for this demo." /><div className="grid gap-5 lg:grid-cols-[1.1fr_0.9fr]"><div><FileDropzone accept=".pdf,.doc,.docx" multiple={false} onFiles={setFile} /><div className="mt-3 flex items-center gap-2 text-[10px] text-[#525252]"><ShieldCheck size={13} />Documents remain confidential and isolated to this tender.</div></div><div className={`${surface} p-5`}><div className="flex items-center justify-between"><div><p className="text-sm font-medium">Circular extraction preview</p><p className="mt-1 text-xs text-[#737373]">{file[0]?.name ?? tender.circularFile ?? "No circular uploaded yet"}</p></div><FileText size={17} className="text-[#737373]" /></div><div className="mt-5 space-y-3">{tender.criteria.slice(0, 3).map((criterion) => <div key={criterion.id} className="flex gap-3 border-t border-[#1d1d1d] pt-3"><span className="font-mono-numbers text-[10px] text-[#525252]">{criterion.sourcePage.toString().padStart(2, "0")}</span><p className="text-xs leading-5 text-[#A3A3A3]">{criterion.title}</p></div>)}{!tender.criteria.length && <p className="text-xs text-[#737373]">Criteria will appear here after extraction.</p>}</div><p className="mt-4 border-t border-[#1d1d1d] pt-3 text-[9px] leading-4 text-[#525252]">Mock extraction preview · sample criteria and quotes only. No uploaded file contents are processed.</p></div></div><div className="mt-6 flex justify-end"><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? "Preparing…" : "Continue to criteria"} <ArrowRight size={14} /></Button></div></ScreenFrame>;
+  return (
+    <ScreenFrame>
+      <PageHeader
+        eyebrow="Step 1 of 5"
+        title="Upload the tender circular"
+        description="Upload the official circular or invitation document. Requirements are extracted automatically and appear below for your review."
+      />
+      <ExtractionWorkspace tenderId={tender.id} />
+      <div className="mt-6 flex justify-end">
+        <Button onClick={() => navigate(`/tenders/${tender.id}/criteria`)}>
+          Continue to criteria review <ArrowRight size={14} />
+        </Button>
+      </div>
+    </ScreenFrame>
+  );
 }
 
 interface OutletContext { tender: Tender; stepHref: (index: number) => string }
 function useTenderOutlet() { return useLocationContext() as OutletContext; }
 function useLocationContext() { return useOutletContext<OutletContext>(); }
 
-function CriteriaEditorRow({ criterion, index, locked, onChange, onDelete }: { criterion: Criterion; index: number; locked: boolean; onChange: (next: Criterion) => void; onDelete: () => void }) {
-  const update = <K extends keyof Criterion>(key: K, value: Criterion[K]) => onChange({ ...criterion, [key]: value });
-  return <tr className="border-b border-[#1d1d1d] last:border-0 align-top">
-    <td className="px-3 py-3 font-mono-numbers text-[10px] text-[#525252]">{String(index + 1).padStart(2, "0")}</td>
-    <td className="min-w-42.5 px-2 py-2"><input aria-label={`Criterion ${index + 1} title`} disabled={locked} value={criterion.title} onChange={(event) => update("title", event.target.value)} className={`${fieldClass} h-9 text-xs`} /><textarea aria-label={`Criterion ${index + 1} description`} disabled={locked} value={criterion.description} onChange={(event) => update("description", event.target.value)} rows={2} className={`${fieldClass} mt-2 h-auto resize-y py-2 text-[11px] leading-4`} /></td>
-    <td className="min-w-32.5 px-2 py-2"><select aria-label={`Criterion ${index + 1} type`} disabled={locked} value={criterion.type} onChange={(event) => update("type", event.target.value as Criterion["type"])} className={`${fieldClass} h-9 text-xs`}>{["Administrative", "Technical", "Financial"].map((type) => <option key={type}>{type}</option>)}</select><select aria-label={`Criterion ${index + 1} operator`} disabled={locked} value={criterion.operator} onChange={(event) => update("operator", event.target.value as Operator)} className={`${fieldClass} mt-2 h-9 text-xs`}>{["≥", "≤", "=", "Contains", "Present"].map((operator) => <option key={operator}>{operator}</option>)}</select></td>
-    <td className="min-w-32.5 px-2 py-2"><div className="flex gap-1"><input aria-label={`Criterion ${index + 1} threshold`} disabled={locked} value={criterion.threshold} onChange={(event) => update("threshold", event.target.value)} className={`${fieldClass} h-9 min-w-0 text-xs`} /><input aria-label={`Criterion ${index + 1} unit`} disabled={locked} value={criterion.unit} onChange={(event) => update("unit", event.target.value)} className={`${fieldClass} h-9 w-20 shrink-0 text-xs`} /></div><label className="mt-2 inline-flex items-center gap-2 text-[10px] text-[#A3A3A3]"><input type="checkbox" disabled={locked} checked={criterion.mandatory} onChange={(event) => update("mandatory", event.target.checked)} className="size-3.5 accent-white" />Mandatory</label></td>
-    <td className="min-w-52.5 px-2 py-2"><input aria-label={`Criterion ${index + 1} source page`} disabled={locked} type="number" min={1} value={criterion.sourcePage} onChange={(event) => update("sourcePage", Number(event.target.value))} className={`${fieldClass} h-9 w-20 text-xs`} /><textarea aria-label={`Criterion ${index + 1} source quote`} disabled={locked} value={criterion.sourceQuote} onChange={(event) => update("sourceQuote", event.target.value)} rows={2} className={`${fieldClass} mt-2 h-auto resize-y py-2 text-[11px] leading-4`} /></td>
-    <td className="px-2 py-3">{!locked && <button type="button" aria-label={`Delete criterion ${criterion.title || index + 1}`} onClick={onDelete} className={iconButton}><X size={14} /></button>}</td>
-  </tr>;
-}
-
 export function CriteriaPage() {
   const { tender } = useTenderOutlet();
-  const invalidateTender = useInvalidateTender();
   const navigate = useNavigate();
-  const [draft, setDraft] = useState<Criterion[] | null>(null);
-  const [error, setError] = useState("");
-  const criteria = draft ?? tender.criteria;
-  const saveMutation = useMutation({ mutationFn: (items: Criterion[]) => api.saveCriteria(tender.id, items) });
-  const lockMutation = useMutation({ mutationFn: async (items: Criterion[]) => { await api.saveCriteria(tender.id, items); return api.lockCriteria(tender.id); }, onSuccess: (updated) => { invalidateTender(updated); navigate(`/tenders/${tender.id}/submissions`); } });
-  const changeCriterion = (index: number, next: Criterion) => setDraft(criteria.map((item, itemIndex) => itemIndex === index ? next : item));
-  const addCriterion = () => setDraft([...criteria, { id: `criterion-${Date.now()}`, title: "", description: "", type: "Technical", operator: "Present", threshold: "Required", unit: "", mandatory: true, sourcePage: 1, sourceQuote: "" }]);
-  const saveDraft = async () => { setError(""); const updated = await saveMutation.mutateAsync(criteria); invalidateTender(updated); };
-  return <ScreenFrame><PageHeader eyebrow="Step 2 of 5" title="Review eligibility criteria" description="Check each extracted rule against the circular. Source page and exact quote stay attached to every criterion." actions={tender.criteriaLocked ? <span className="inline-flex items-center gap-1.5 rounded border border-[#303030] bg-[#111] px-2.5 py-1.5 text-[10px] text-[#A3A3A3]"><LockKeyhole size={12} />Criteria locked</span> : <span className="rounded border border-[#303030] px-2.5 py-1.5 text-[10px] text-[#737373]">Draft criteria</span>} />
-    {error && <p role="alert" className="mb-3 text-xs text-[#d49a9a]">{error}</p>}
-    <div className="overflow-x-auto rounded-lg border border-[#262626] bg-[#090909]"><table className="w-full min-w-255 border-collapse text-left"><thead className="sticky top-0 z-10 bg-[#111]"><tr>{["#", "Title & description", "Type · operator", "Threshold · unit", "Source page · exact quote", ""].map((heading) => <th key={heading} className="border-b border-[#262626] px-3 py-3 text-[9px] font-medium uppercase tracking-[0.12em] text-[#737373]">{heading}</th>)}</tr></thead><tbody>{criteria.map((criterion, index) => <CriteriaEditorRow key={criterion.id} criterion={criterion} index={index} locked={tender.criteriaLocked} onChange={(next) => changeCriterion(index, next)} onDelete={() => setDraft(criteria.filter((item) => item.id !== criterion.id))} />)}</tbody></table></div>
-    <div className="mt-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center"><p className="text-[10px] text-[#525252]">{criteria.length} criteria · mandatory requirements determine eligibility</p><div className="flex flex-wrap justify-end gap-2">{!tender.criteriaLocked && <><Button variant="outline" size="sm" onClick={addCriterion}><Plus size={13} />Add criterion</Button><Button variant="outline" size="sm" disabled={saveMutation.isPending} onClick={() => void saveDraft().catch((cause: Error) => setError(cause.message))}>{saveMutation.isPending ? "Saving…" : "Save draft"}</Button><Button size="sm" disabled={lockMutation.isPending || !criteria.length} onClick={() => { const incomplete = criteria.find((item) => !item.title.trim() || !item.sourceQuote.trim() || item.sourcePage < 1); if (incomplete) { setError("Every criterion needs a title, source page, and exact source quote before locking."); return; } setError(""); lockMutation.mutate(criteria); }}><LockKeyhole size={13} />Lock criteria <ArrowRight size={13} /></Button></>}{tender.criteriaLocked && <Button size="sm" onClick={() => navigate(`/tenders/${tender.id}/submissions`)}>Continue to bidders <ArrowRight size={13} /></Button>}</div></div>
-    </ScreenFrame>;
-}
-
-function FileTree({ files }: { files: BidderFile[] }) {
-  const grouped = useMemo(() => files.reduce<Record<string, BidderFile[]>>((tree, file) => { const parts = file.path.split("/"); const folder = parts.length > 1 ? parts[0]! : "Submission"; (tree[folder] ??= []).push(file); return tree; }, {}), [files]);
-  return <div className="space-y-2">{Object.entries(grouped).map(([folder, folderFiles]) => <details key={folder} open className="group rounded-md border border-[#262626] bg-[#090909]"><summary className="flex cursor-pointer list-none items-center gap-2 p-3 text-xs text-[#A3A3A3]"><ChevronRight size={13} className="transition-transform group-open:rotate-90" /><Folder size={14} className="text-[#737373]" /><span>{folder}</span><span className="ml-auto text-[10px] text-[#525252]">{folderFiles.length} files</span></summary><ul className="border-t border-[#1d1d1d] px-3 py-1">{folderFiles.map((file) => <li key={file.path} className="flex items-center gap-2 border-b border-[#161616] py-2 last:border-0"><FileText size={13} className="shrink-0 text-[#525252]" /><span className="min-w-0 flex-1 truncate text-[11px] text-[#A3A3A3]">{file.path.split("/").at(-1)}</span><span className="font-mono-numbers text-[9px] text-[#525252]">{file.pages ? `${file.pages} pp` : "—"}</span><ParseBadge status={file.status} /></li>)}</ul></details>)}</div>;
-}
-
-function ParseBadge({ status }: { status: BidderFile["status"] }) {
-  return <span className={`inline-flex items-center gap-1 rounded px-1.5 py-1 text-[9px] ${status === "Parsed" ? "border border-[#303030] bg-[#171717] text-[#A3A3A3]" : status === "Reading" ? "border border-[#3b3426] bg-[#1b1710] text-[#b39b6b]" : "border border-[#4a2929] bg-[#1d1111] text-[#c98b8b]"}`}>{status === "Parsed" ? <Check size={10} /> : status === "Failed" ? <CircleAlert size={10} /> : <Activity size={10} />}{status}</span>;
+  return (
+    <ScreenFrame>
+      <PageHeader
+        eyebrow="Step 2 of 5"
+        title="Review eligibility criteria"
+        description="All requirements extracted from the uploaded circular appear below. Approve each criterion before locking."
+        actions={
+          tender.criteriaLocked ? (
+            <span className="inline-flex items-center gap-1.5 rounded border border-[#303030] bg-[#111] px-2.5 py-1.5 text-[10px] text-[#A3A3A3]">
+              <LockKeyhole size={12} /> Criteria locked
+            </span>
+          ) : undefined
+        }
+      />
+      <ExtractionWorkspace tenderId={tender.id} />
+      <div className="mt-6 flex justify-end">
+        <Button onClick={() => navigate(`/tenders/${tender.id}/submissions`)}>
+          Continue to submissions <ArrowRight size={14} />
+        </Button>
+      </div>
+    </ScreenFrame>
+  );
 }
 
 export function SubmissionsPage() {
   const { tender } = useTenderOutlet();
-  const invalidateTender = useInvalidateTender();
-  const [name, setName] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [pipeline, setPipeline] = useState<{ name: string; stage: Bidder["stage"]; progress: number } | null>(null);
-  const [error, setError] = useState("");
   const navigate = useNavigate();
-  const stages: Bidder["stage"][] = ["Extracting", "Reading", "Indexing", "Ready"];
-  const mutation = useMutation({ mutationFn: ({ bidderName, selectedFiles }: { bidderName: string; selectedFiles: File[] }) => api.addBidder(tender.id, bidderName, selectedFiles), onSuccess: (updated) => { invalidateTender(updated); setName(""); setFiles([]); } });
-  const addBidder = async () => {
-    if (!name.trim()) { setError("Enter the bidder's legal name to continue."); return; }
-    if (!files.some((file) => file.name.toLowerCase().endsWith(".zip"))) { setError("Select a ZIP archive for this bidder's submission."); return; }
-    setError("");
-    const preview = [...stages];
-    const runPipeline = async () => { for (const [index, stage] of preview.entries()) { setPipeline({ name: name.trim(), stage, progress: [12, 42, 74, 100][index]! }); await new Promise((resolve) => window.setTimeout(resolve, 300)); } };
-    setPipeline({ name: name.trim(), stage: "Extracting", progress: 8 });
-    const pipelinePromise = runPipeline();
-    await Promise.all([mutation.mutateAsync({ bidderName: name.trim(), selectedFiles: files }), pipelinePromise]);
-    setPipeline(null);
-  };
-  const pipelineIndex = pipeline ? stages.indexOf(pipeline.stage) : -1;
-  return <ScreenFrame><PageHeader eyebrow="Step 3 of 5" title="Bidder submissions" description="Add each bidder and its ZIP archive. Extraction and indexing statuses update as the files are processed." actions={<span className="rounded border border-[#262626] bg-[#111] px-2.5 py-1.5 text-[10px] text-[#A3A3A3]">{tender.bidders.length} bidders</span>} />
-    <div className="grid gap-6 xl:grid-cols-[0.82fr_1.18fr]"><section className={`${surface} p-5`}><h2 className="text-sm font-medium">Add a bidder</h2><p className="mt-1 text-xs text-[#737373]">Use the registered legal entity name.</p><div className="mt-5"><label htmlFor="bidder-name" className={labelClass}>Bidder name</label><input id="bidder-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Company or consortium name" className={fieldClass} /></div><div className="mt-4"><p className={labelClass}>Submission archive <span className="text-[#525252]">· ZIP</span></p><FileDropzone accept=".zip" multiple={false} onFiles={setFiles} /></div>{files[0] && <p className="mt-2 flex items-center gap-2 text-[10px] text-[#A3A3A3]"><FileArchive size={13} />{files[0].name}</p>}{error && <p role="alert" className="mt-3 text-xs text-[#d49a9a]">{error}</p>}{mutation.error && <p role="alert" className="mt-3 text-xs text-[#d49a9a]">{mutation.error.message}</p>}<Button className="mt-4 w-full" disabled={mutation.isPending} onClick={() => void addBidder().catch((cause: Error) => setError(cause.message))}>{mutation.isPending ? "Processing submission…" : "Add bidder"} <Plus size={14} /></Button></section>
-    <section><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-medium">Submission pipeline</h2><span className="text-[10px] text-[#525252]">Extract · read · index</span></div><p className="mb-3 text-[10px] leading-4 text-[#525252]">Demo pipeline and ZIP file tree are simulated; archive contents are not uploaded or extracted.</p><div className="space-y-3">{pipeline && <BidderCard bidder={{ id: "pending", name: pipeline.name, registration: "Processing", stage: pipeline.stage, progress: pipeline.progress, files: files.map((file) => ({ path: file.name, status: pipeline.stage === "Ready" ? "Parsed" : "Reading", pages: pipeline.stage === "Ready" ? 12 : 0 })) }} activeIndex={pipelineIndex} />}{tender.bidders.map((bidder) => <BidderCard key={bidder.id} bidder={bidder} activeIndex={3} />)}{!pipeline && !tender.bidders.length && <EmptyState title="No submissions received" description="Add bidders as their submission archives arrive." />}</div></section></div>
-    <div className="mt-7 flex justify-end"><Button disabled={!tender.bidders.length} onClick={() => navigate(`/tenders/${tender.id}/evaluation`)}>Continue to evaluation <ArrowRight size={14} /></Button></div>
-  </ScreenFrame>;
+  return <ExperienceEvaluationWorkspace eyebrow="Step 3 of 5" onContinue={() => navigate(`/tenders/${tender.id}/evaluation`)} />;
 }
 
-function BidderCard({ bidder, activeIndex }: { bidder: Bidder; activeIndex: number }) {
-  const stages: Bidder["stage"][] = ["Extracting", "Reading", "Indexing", "Ready"];
-  const currentIndex = Math.max(activeIndex, stages.indexOf(bidder.stage));
-  return <article className={`${surface} p-4 sm:p-5`}><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><h3 className="text-sm font-medium">{bidder.name}</h3>{bidder.stage === "Ready" && <span className="inline-flex items-center gap-1 rounded border border-[#303030] bg-[#171717] px-1.5 py-0.5 text-[9px] text-[#A3A3A3]"><Check size={10} />Ready</span>}</div><p className="mt-1 font-mono-numbers text-[9px] text-[#525252]">{bidder.registration}</p></div><span className="font-mono-numbers text-[10px] text-[#737373]">{bidder.progress}%</span></div><div className="mt-4 flex items-center gap-1">{stages.map((stage, index) => <div key={stage} className="flex min-w-0 flex-1 items-center gap-1"><span className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${index <= currentIndex ? "border-[#737373] bg-[#171717] text-[#FAFAFA]" : "border-[#303030] text-[#525252]"}`}>{index < currentIndex ? <Check size={10} /> : <span className="font-mono-numbers text-[8px]">{index + 1}</span>}</span><span className={`hidden truncate text-[9px] sm:block ${index === currentIndex ? "text-[#A3A3A3]" : "text-[#525252]"}`}>{stage}</span>{index < stages.length - 1 && <span className={`h-px flex-1 ${index < currentIndex ? "bg-[#737373]" : "bg-[#262626]"}`} />}</div>)}</div><div className="my-4"><AnimatedProgress label="Archive processing" value={bidder.progress} /></div><FileTree files={bidder.files} /></article>;
+export function BidderExperiencePage() {
+  return <AppLayout activePage="Bidder experience"><ExperienceEvaluationWorkspace eyebrow="Bidder document tools" /></AppLayout>;
+}
+
+function ExperienceEvaluationWorkspace({ eyebrow, onContinue }: { eyebrow: string; onContinue?: () => void }) {
+  const [files, setFiles] = useState<File[]>([]);
+  const [rows, setRows] = useState<ExperienceEvaluationRow[]>([]);
+  const [processing, setProcessing] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState("");
+  const runExtraction = async () => {
+    if (!files[0]) { setError("Select the ZIP archive containing bidder folders."); return; }
+    setError(""); setRows([]); setProgress(0); setProcessing(true);
+    try {
+      await experienceApi.stream(files[0], (row) => setRows((current) => [...current, row]), setProgress);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Experience extraction failed.");
+    } finally {
+      setProcessing(false);
+    }
+  };
+  const downloadCsv = () => {
+    const csvCell = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
+    const experienceCell = (row: ExperienceEvaluationRow) => [row.experience, ...row.yearly_sales.map((sale) => `${sale.year}${sale.contract_number ? ` (${sale.contract_number})` : ""}: ${sale.product ?? "product unknown"}; ${sale.quantity ?? "quantity unknown"}; buyer ${sale.buyer ?? "unknown"}; supplier ${sale.supplier ?? "unknown"}; ${sale.citations.map((citation) => `${citation.source_file} p.${citation.page}: ${citation.quote}`).join(" / ")}`)].join(" | ");
+    const makeCell = (row: ExperienceEvaluationRow) => [row.make_company?.make, row.make_company?.manufacturer && `OEM: ${row.make_company.manufacturer}`, row.make_company?.product, ...((row.make_company?.citations ?? []).map((citation) => `${citation.source_file} p.${citation.page}: ${citation.quote}`))].filter(Boolean).join("; ") || "Not found in retrieved evidence";
+    const mseCell = (row: ExperienceEvaluationRow) => [row.mse_category, row.mse_enterprise, row.mse_registration_number, row.mse_document && `${row.mse_document} p.${row.mse_page}`].filter(Boolean).join("; ") || "Udyam/MSME certificate not found";
+    const csv = [evaluationHeaders, ...rows.map((row, index) => [index + 1, row.bidder_name, makeCell(row), mseCell(row), "Not assessed", "Not assessed", "Not assessed", "Not assessed", experienceCell(row), "Not assessed", "Not assessed", row.status, row.remarks])].map((line) => line.map(csvCell).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a"); link.href = url; link.download = "bidder-experience-evaluation.csv"; link.click(); URL.revokeObjectURL(url);
+  };
+  return <><PageHeader eyebrow={eyebrow} title="Bidder experience evaluation" description="Search bidder PDFs for relevant orders, invoices, products, customers, quantities, and dates. A language model then summarizes verified sales year by year." actions={<span className="rounded border border-[#262626] bg-[#111] px-2.5 py-1.5 text-[10px] text-[#A3A3A3]">Experience criterion · 3 years</span>} />
+    <section className={`${surface} p-5`}><h2 className="text-sm font-medium">Upload bidder documents</h2><p className="mt-1 text-xs text-[#737373]">The ZIP should contain one folder per bidder with their PDF bid documents. Relevant transaction pages are sent to the configured language model; results stream into the table bidder by bidder.</p><div className="mt-4"><FileDropzone accept=".zip" multiple={false} sizeHint="ZIP up to 250 MB" onFiles={(next) => { setFiles(next); setRows([]); setError(""); }} /></div>{files[0] && <p className="mt-2 flex items-center gap-2 text-[10px] text-[#A3A3A3]"><FileArchive size={13} />{files[0].name}</p>}{error && <p role="alert" className="mt-3 text-xs text-[#d49a9a]">{error}</p>}<Button className="mt-4 w-full" disabled={processing || !files.length} onClick={() => void runExtraction()}>{processing ? `Searching and checking bidder evidence${progress ? ` · ${progress} completed` : "…"}` : "Search evidence & extract experience"} <FileCheck2 size={14} /></Button>{processing && <div className="mt-3 h-1 overflow-hidden rounded bg-[#262626]"><div className="h-full animate-pulse bg-[#a3a3a3]" style={{ width: `${Math.min(100, Math.max(8, progress * 15))}%` }} /></div>}</section>
+    <section className={`${surface} mt-6 overflow-hidden`}><div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#262626] px-5 py-4"><div><h2 className="text-sm font-medium">Technical bid evaluation</h2><p className="mt-1 text-[10px] text-[#737373]">Experience (03 Years) · {rows.length} bidder{rows.length === 1 ? "" : "s"} found</p></div><Button variant="outline" size="sm" disabled={!rows.length} onClick={downloadCsv}>Download evaluation CSV <ArrowDown size={13} /></Button></div>
+      {rows.length ? <div className="overflow-x-auto"><table className="w-full min-w-[1800px] border-collapse text-left text-xs"><thead className="bg-[#111] text-[10px] text-[#A3A3A3]"><tr>{evaluationHeaders.map((header) => <th key={header} className="border-b border-[#262626] px-3 py-3 font-medium">{header}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.bidder_name}-${index}`} className="border-b border-[#1d1d1d] align-top"><td className="px-3 py-4 font-mono-numbers text-[#737373]">{index + 1}</td><td className="px-3 py-4 font-medium">{row.bidder_name}</td><td className="max-w-[260px] px-3 py-4 leading-5">{[row.make_company?.make, row.make_company?.manufacturer && `OEM: ${row.make_company.manufacturer}`, row.make_company?.product].filter(Boolean).join(" · ") || <span className="text-[#737373]">Not found in retrieved evidence</span>}{row.make_company?.citations?.map((citation, citationIndex) => <details key={`${citation.source_file}-${citation.page}-${citationIndex}`} className="mt-1 text-[10px] text-[#737373]"><summary className="cursor-pointer">{citation.source_file} · p. {citation.page} — view source quote</summary><blockquote className="mt-1 border-l border-[#303030] pl-2">“{citation.quote}”</blockquote></details>)}</td><td className="max-w-[260px] px-3 py-4 leading-5">{row.mse_category || row.mse_enterprise || row.mse_registration_number ? <><p>{[row.mse_category, row.mse_enterprise, row.mse_registration_number].filter(Boolean).join(" · ")}</p>{row.mse_document && <details className="mt-1 text-[10px] text-[#737373]"><summary className="cursor-pointer">{row.mse_document} · p. {row.mse_page} — certificate evidence</summary><blockquote className="mt-1 border-l border-[#303030] pl-2">“{row.mse_quote}”</blockquote></details>}</> : <span className="text-[#737373]">Udyam/MSME certificate not found</span>}</td>{["MAF/OEM Certificate", "OEM MII (Local Content)", "EMD / (Vendor Assessment Report)", "OEM / ATC > 153 lakhs"].map((column) => <td key={column} className="px-3 py-4 text-[#737373]">Not assessed</td>)}<td className="max-w-[420px] px-3 py-4 leading-5"><p>{row.experience}</p>{row.yearly_sales.length ? <ul className="mt-2 space-y-2">{row.yearly_sales.map((sale, saleIndex) => <li key={`${sale.year}-${saleIndex}`} className="border-l border-[#303030] pl-2"><span className="font-mono-numbers text-[#FAFAFA]">{sale.year}</span>{sale.contract_number && <span className="text-[#737373]"> · {sale.contract_number}</span>}{sale.event_date && <span className="text-[#737373]"> · {sale.event_date}</span>}<p className="mt-0.5 text-[#A3A3A3]">{[sale.product, sale.quantity, sale.buyer, sale.supplier ? `Supplier: ${sale.supplier}` : null].filter(Boolean).join(" · ") || "Sale details incomplete"}</p>{sale.citations.map((citation, citationIndex) => <details key={`${citation.source_file}-${citation.page}-${citationIndex}`} className="mt-1 text-[10px] text-[#737373]"><summary className="cursor-pointer">{citation.source_file} · p. {citation.page} — view source quote</summary><blockquote className="mt-1 border-l border-[#303030] pl-2">“{citation.quote}”</blockquote></details>)}</li>)}</ul> : row.evidence_document && <p className="mt-1 text-[#737373]">{row.evidence_document} · p. {row.page}</p>}</td><td className="px-3 py-4 text-[#737373]">Not assessed</td><td className="px-3 py-4 text-[#737373]">Not assessed</td><td className="px-3 py-4"><StatusBadge status={row.status as Status} /></td><td className="max-w-[380px] px-3 py-4 leading-5 text-[#A3A3A3]">{row.remarks}</td></tr>)}</tbody></table></div> : <div className="px-5 py-10 text-center text-xs text-[#737373]">{processing ? "Waiting for the first bidder result…" : "Upload a bidder ZIP to populate the experience column."}</div>}
+    </section>
+    {onContinue && <div className="mt-7 flex justify-end"><Button onClick={onContinue}>Continue to criteria review <ArrowRight size={14} /></Button></div>}
+  </>;
 }
 
 export function EvaluationPage() {

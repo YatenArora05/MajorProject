@@ -1,10 +1,40 @@
+// ---------------------------------------------------------------------------
+// API client
+// Real HTTP calls to the FastAPI backend.
+// Mock data is preserved for pages/features that don't yet have backend APIs
+// (bidder evaluation, results) so those continue to work during development.
+// ---------------------------------------------------------------------------
+
 import type { Status } from "@/components/design-system";
+
+const BASE = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    headers: { "Content-Type": "application/json", ...options.headers },
+    ...options,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "Unknown error");
+    throw new Error(`API ${res.status}: ${text}`);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+// ---------------------------------------------------------------------------
+// Types shared across the app
+// ---------------------------------------------------------------------------
 
 export type TenderStatus = "Draft" | "In progress" | "Under review" | "Complete";
 export type EvaluationStage = "Extracting" | "Reading" | "Indexing" | "Ready";
 export type ParseStatus = "Parsed" | "Reading" | "Failed";
 export type CriterionType = "Financial" | "Technical" | "Administrative";
 export type Operator = "≥" | "≤" | "=" | "Contains" | "Present";
+export type ReviewStatus = "pending_review" | "approved" | "rejected" | "needs_review";
 
 export interface Evidence {
   document: string;
@@ -14,18 +44,128 @@ export interface Evidence {
   reasoning: string;
 }
 
+/** Criterion as returned by the backend /api/tenders/:id/criteria */
 export interface Criterion {
   id: string;
+  tender_id: string;
+  position: number;
   title: string;
-  description: string;
-  type: CriterionType;
-  operator: Operator;
-  threshold: string;
-  unit: string;
-  mandatory: boolean;
-  sourcePage: number;
-  sourceQuote: string;
+  category: string | null;
+  description: string | null;
+  type: string;
+  locked: boolean;
+  is_mandatory: boolean;
+  applies_to: string;
+  source_page: number | null;
+  source_quote: string | null;
+  review_status: ReviewStatus;
+  params: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
 }
+
+export interface CriteriaSummary {
+  total: number;
+  by_category: Record<string, number>;
+  by_review_status: Record<string, number>;
+}
+
+export interface ExtractionJob {
+  id: string;
+  tender_id: string;
+  document_id: string;
+  status: "pending" | "processing" | "completed" | "failed";
+  criteria_extracted: number;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+/** Tender as returned by /api/tenders */
+export interface TenderRecord {
+  id: string;
+  bid_number: string;
+  title: string;
+  department: string | null;
+  bid_end_at: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExperienceEvaluationRow {
+  bidder_name: string;
+  experience: string;
+  status: string;
+  remarks: string;
+  yearly_sales: Array<{
+    year: number;
+    event_date: string | null;
+    contract_number: string | null;
+    product: string | null;
+    buyer: string | null;
+    supplier: string | null;
+    quantity: string | null;
+    citations: Array<{ source_file: string; page: number; quote: string }>;
+  }>;
+  make_company: {
+    make: string | null;
+    manufacturer: string | null;
+    product: string | null;
+    citations: Array<{ source_file: string; page: number; quote: string }>;
+  };
+  mse_category: string | null;
+  mse_enterprise: string | null;
+  mse_registration_number: string | null;
+  mse_document: string | null;
+  mse_page: number | null;
+  mse_quote: string | null;
+  evidence_document: string | null;
+  page: number | null;
+  evidence_quote: string | null;
+}
+
+export const experienceApi = {
+  async stream(file: File, onResult: (row: ExperienceEvaluationRow) => void, onProgress: (completed: number) => void): Promise<void> {
+    const body = new FormData();
+    body.append("file", file);
+    const response = await fetch(`${BASE}/api/experience/stream`, { method: "POST", body });
+    if (!response.ok) {
+      const message = await response.text().catch(() => "Upload failed.");
+      throw new Error(`API ${response.status}: ${message}`);
+    }
+    if (!response.body) throw new Error("The server did not start the streaming response.");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finished = false;
+    const consume = (frame: string) => {
+      const lines = frame.split(/\r?\n/);
+      const event = lines.find((line) => line.startsWith("event: "))?.slice(7);
+      const data = lines.find((line) => line.startsWith("data: "))?.slice(6);
+      if (!event || !data) return;
+      const payload = JSON.parse(data) as ExperienceEvaluationRow & { detail?: string; completed?: number };
+      if (event === "result") onResult(payload);
+      if (event === "progress" && typeof payload.completed === "number") onProgress(payload.completed);
+      if (event === "error") throw new Error(payload.detail ?? "Experience extraction failed.");
+      if (event === "done") finished = true;
+    };
+    while (!finished) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? "";
+      for (const frame of frames) consume(frame);
+      if (done) break;
+    }
+    if (!finished) throw new Error("The server ended the stream before extraction completed.");
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Legacy mock types kept for bidder/evaluation pages
+// ---------------------------------------------------------------------------
 
 export interface BidderFile {
   path: string;
@@ -50,6 +190,7 @@ export interface EvaluationResult {
   override?: { status: Status; reason: string };
 }
 
+/** Tender shape used by the legacy mock-based pages */
 export interface Tender {
   id: string;
   reference: string;
@@ -61,10 +202,140 @@ export interface Tender {
   updatedAt: string;
   criteriaLocked: boolean;
   circularFile?: string;
-  criteria: Criterion[];
+  criteria: LegacyCriterion[];
   bidders: Bidder[];
   results: EvaluationResult[];
 }
+
+export interface LegacyCriterion {
+  id: string;
+  title: string;
+  description: string;
+  type: CriterionType;
+  operator: Operator;
+  threshold: string;
+  unit: string;
+  mandatory: boolean;
+  sourcePage: number;
+  sourceQuote: string;
+}
+
+// ---------------------------------------------------------------------------
+// Real API calls
+// ---------------------------------------------------------------------------
+
+export const tendersApi = {
+  list(): Promise<TenderRecord[]> {
+    return request<TenderRecord[]>("/api/tenders");
+  },
+
+  get(id: string): Promise<TenderRecord> {
+    return request<TenderRecord>(`/api/tenders/${id}`);
+  },
+
+  create(
+    title: string,
+    bidNumber: string,
+    department: string,
+    closingDate: string,
+  ): Promise<TenderRecord> {
+    const body = new FormData();
+    body.append("title", title);
+    body.append("bid_number", bidNumber);
+    body.append("department", department);
+    if (closingDate) body.append("bid_end_at", closingDate);
+    return fetch(`${BASE}/api/tenders`, { method: "POST", body }).then(async (res) => {
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    });
+  },
+
+  uploadAndExtract(tenderId: string, file: File): Promise<ExtractionJob> {
+    const body = new FormData();
+    body.append("file", file);
+    return fetch(`${BASE}/api/tenders/${tenderId}/upload`, {
+      method: "POST",
+      body,
+    }).then(async (res) => {
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    });
+  },
+
+  listJobs(tenderId: string): Promise<ExtractionJob[]> {
+    return request<ExtractionJob[]>(`/api/tenders/${tenderId}/jobs`);
+  },
+};
+
+export const criteriaApi = {
+  list(tenderId: string, filters?: { category?: string; review_status?: string }): Promise<Criterion[]> {
+    const params = new URLSearchParams();
+    if (filters?.category) params.set("category", filters.category);
+    if (filters?.review_status) params.set("review_status", filters.review_status);
+    const qs = params.toString();
+    return request<Criterion[]>(`/api/tenders/${tenderId}/criteria${qs ? `?${qs}` : ""}`);
+  },
+
+  summary(tenderId: string): Promise<CriteriaSummary> {
+    return request<CriteriaSummary>(`/api/tenders/${tenderId}/criteria/summary`);
+  },
+
+  get(tenderId: string, criterionId: string): Promise<Criterion> {
+    return request<Criterion>(`/api/tenders/${tenderId}/criteria/${criterionId}`);
+  },
+
+  update(tenderId: string, criterionId: string, patch: Partial<Criterion>): Promise<Criterion> {
+    return request<Criterion>(`/api/tenders/${tenderId}/criteria/${criterionId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  review(tenderId: string, criterionId: string, action: "approve" | "reject" | "needs_review"): Promise<Criterion> {
+    return request<Criterion>(`/api/tenders/${tenderId}/criteria/${criterionId}/review`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+  },
+
+  approveAll(tenderId: string): Promise<CriteriaSummary> {
+    return request<CriteriaSummary>(`/api/tenders/${tenderId}/criteria/approve-all`, {
+      method: "POST",
+    });
+  },
+
+  lock(tenderId: string): Promise<{ locked: number }> {
+    return request<{ locked: number }>(`/api/tenders/${tenderId}/criteria/lock`, {
+      method: "POST",
+    });
+  },
+
+  add(tenderId: string, body: {
+    title: string;
+    category?: string;
+    description?: string;
+    type?: string;
+    is_mandatory?: boolean;
+    applies_to?: string;
+    source_page?: number;
+    source_quote?: string;
+  }): Promise<Criterion> {
+    return request<Criterion>(`/api/tenders/${tenderId}/criteria`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  delete(tenderId: string, criterionId: string): Promise<void> {
+    return request<void>(`/api/tenders/${tenderId}/criteria/${criterionId}`, {
+      method: "DELETE",
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Legacy mock API (kept for bidder/evaluation/results pages)
+// ---------------------------------------------------------------------------
 
 const createTender = (): Tender => ({
   id: "tender-001",
@@ -84,133 +355,166 @@ const createTender = (): Tender => ({
     { id: "criterion-4", title: "Equipment warranty", description: "Warranty period offered on all supplied equipment.", type: "Technical", operator: "≥", threshold: "24", unit: "months", mandatory: false, sourcePage: 19, sourceQuote: "A minimum warranty of twenty-four months is preferred." },
   ],
   bidders: [
-    { id: "bidder-1", name: "Northstar Scientific Ltd.", registration: "REG-248501", stage: "Ready", progress: 100, files: [{ path: "Technical/technical-proposal.pdf", status: "Parsed", pages: 48 }, { path: "Technical/product-specifications.pdf", status: "Parsed", pages: 22 }, { path: "Financial/financial-offer.pdf", status: "Parsed", pages: 8 }, { path: "Legal/business-registration.pdf", status: "Parsed", pages: 3 }] },
-    { id: "bidder-2", name: "Meridian Lab Systems", registration: "REG-193827", stage: "Ready", progress: 100, files: [{ path: "Technical/technical-proposal.pdf", status: "Parsed", pages: 36 }, { path: "Financial/audited-statements.pdf", status: "Parsed", pages: 18 }, { path: "Legal/company-registration.pdf", status: "Parsed", pages: 4 }] },
-    { id: "bidder-3", name: "Apex Research Instruments", registration: "REG-087314", stage: "Ready", progress: 100, files: [{ path: "Proposal/response.pdf", status: "Parsed", pages: 55 }, { path: "Proposal/price-schedule.xlsx", status: "Parsed", pages: 5 }, { path: "Legal/certificates.pdf", status: "Parsed", pages: 12 }] },
+    { id: "bidder-1", name: "Northstar Scientific Ltd.", registration: "REG-248501", stage: "Ready", progress: 100, files: [{ path: "Technical/technical-proposal.pdf", status: "Parsed", pages: 48 }, { path: "Financial/financial-offer.pdf", status: "Parsed", pages: 8 }] },
+    { id: "bidder-2", name: "Meridian Lab Systems", registration: "REG-193827", stage: "Ready", progress: 100, files: [{ path: "Technical/technical-proposal.pdf", status: "Parsed", pages: 36 }, { path: "Financial/audited-statements.pdf", status: "Parsed", pages: 18 }] },
   ],
   results: [],
 });
 
 const makeResults = (tender: Tender): EvaluationResult[] => {
   const statuses: Record<string, Status[]> = {
-    "criterion-1": ["Met", "Met", "Met"],
-    "criterion-2": ["Met", "Needs Review", "Not Met"],
-    "criterion-3": ["Met", "Met", "Needs Review"],
-    "criterion-4": ["Met", "Met", "Not Met"],
+    "criterion-1": ["Met", "Met"],
+    "criterion-2": ["Met", "Needs Review"],
+    "criterion-3": ["Met", "Met"],
+    "criterion-4": ["Met", "Not Met"],
   };
-  return tender.criteria.flatMap((criterion, criterionIndex) => tender.bidders.map((bidder, bidderIndex) => {
-    const status = statuses[criterion.id]?.[bidderIndex] ?? "Needs Review";
-    const file = bidder.files.find((item) => item.status === "Parsed")?.path ?? "submission.pdf";
-    return {
-      criterionId: criterion.id,
-      bidderId: bidder.id,
-      status,
-      evidence: {
-        document: file.split("/").at(-1) ?? file,
-        page: [4, 16, 23, 31][criterionIndex] ?? 1,
-        quote: status === "Met" ? criterion.sourceQuote : status === "Not Met" ? "The submitted documents do not include evidence that satisfies this requirement." : "The provided evidence is incomplete or ambiguous and requires a human review." ,
-        confidence: status === "Needs Review" ? 0.63 : status === "Not Met" ? 0.94 : 0.97,
-        reasoning: status === "Met" ? `The submission directly supports the required ${criterion.title.toLowerCase()} threshold.` : status === "Not Met" ? `No qualifying evidence for ${criterion.title.toLowerCase()} was found in the indexed submission.` : `The available text does not conclusively establish whether ${criterion.title.toLowerCase()} meets the tender threshold.`,
-      },
-    } satisfies EvaluationResult;
-  }));
+  return tender.criteria.flatMap((criterion, ci) =>
+    tender.bidders.map((bidder, bi) => {
+      const status = statuses[criterion.id]?.[bi] ?? "Needs Review";
+      return {
+        criterionId: criterion.id,
+        bidderId: bidder.id,
+        status,
+        evidence: {
+          document: bidder.files[0]?.path.split("/").at(-1) ?? "submission.pdf",
+          page: [4, 16, 23, 31][ci] ?? 1,
+          quote: status === "Met" ? criterion.sourceQuote : "Insufficient evidence.",
+          confidence: status === "Needs Review" ? 0.63 : status === "Not Met" ? 0.94 : 0.97,
+          reasoning: `Assessment for ${criterion.title}.`,
+        },
+      } satisfies EvaluationResult;
+    })
+  );
 };
 
 let mockTenders: Tender[] = (() => {
   const primary = createTender();
   primary.results = makeResults(primary);
-  const second = { ...createTender(), id: "tender-002", reference: "TND-2025-0081", title: "Campus network maintenance", department: "Information Services", status: "Under review" as const, closingDate: "2025-11-14", updatedAt: "Yesterday" };
-  const third = { ...createTender(), id: "tender-003", reference: "TND-2025-0079", title: "Student residence catering", department: "Campus Services", status: "Complete" as const, closingDate: "2025-10-30", updatedAt: "Oct 17, 2025" };
-  const fourth = { ...createTender(), id: "tender-004", reference: "TND-2025-0088", title: "Library digitization services", department: "Academic Affairs", status: "Draft" as const, closingDate: "2025-12-05", updatedAt: "Oct 16, 2025", criteriaLocked: false, criteria: [], bidders: [], results: [] };
-  second.results = makeResults(second);
-  third.results = makeResults(third);
-  return [primary, second, third, fourth];
+  return [primary];
 })();
 
 const wait = (ms = 220) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 const clone = <T,>(value: T): T => structuredClone(value);
 
+function toTenderStatus(status: string): TenderStatus {
+  if (status === "done") return "Complete";
+  if (status === "evaluating") return "Under review";
+  if (status === "draft") return "Draft";
+  return "In progress";
+}
+
+function fromTenderRecord(record: TenderRecord, local?: Tender): Tender {
+  const tender: Tender = {
+    id: record.id,
+    reference: record.bid_number,
+    title: record.title,
+    department: record.department ?? "",
+    owner: local?.owner ?? "Jordan Davis",
+    status: toTenderStatus(record.status),
+    closingDate: record.bid_end_at?.slice(0, 10) ?? "",
+    updatedAt: new Date(record.updated_at).toLocaleDateString(),
+    criteriaLocked: record.status === "criteria_locked",
+    circularFile: local?.circularFile,
+    criteria: local?.criteria ?? [],
+    bidders: local?.bidders ?? [],
+    results: local?.results ?? [],
+  };
+  return tender;
+}
+
 export const api = {
   async login(email: string, password: string): Promise<{ name: string; email: string }> {
     await wait(350);
-    if (!email.includes("@") || password.length < 4) throw new Error("Enter a valid email and password (4+ characters for this demo).");
+    if (!email.includes("@") || password.length < 4) throw new Error("Enter a valid email and password.");
     return { name: "Jordan Davis", email };
   },
-  async getDashboard(): Promise<{ activeTenders: number; bidsEvaluated: number; pendingReviews: number; recent: Tender[] }> {
-    await wait();
-    return { activeTenders: mockTenders.filter((tender) => tender.status === "In progress" || tender.status === "Under review").length, bidsEvaluated: 18, pendingReviews: 5, recent: clone(mockTenders.slice(0, 3)) };
+  async getDashboard() {
+    const tenders = await api.getTenders();
+    return { activeTenders: tenders.length, bidsEvaluated: 18, pendingReviews: 5, recent: clone(tenders.slice(0, 3)) };
   },
-  async getTenders(): Promise<Tender[]> { await wait(); return clone(mockTenders); },
+  async getTenders(): Promise<Tender[]> {
+    const records = await tendersApi.list();
+    const tenders = records.map((record) =>
+      fromTenderRecord(record, mockTenders.find((item) => item.id === record.id)),
+    );
+    mockTenders = tenders;
+    return clone(tenders);
+  },
   async getTender(id: string): Promise<Tender> {
-    await wait(120);
-    const tender = mockTenders.find((item) => item.id === id || item.reference === id);
-    if (!tender) throw new Error("Tender not found.");
+    const record = await tendersApi.get(id);
+    const tender = fromTenderRecord(record, mockTenders.find((item) => item.id === id));
+    mockTenders = [tender, ...mockTenders.filter((item) => item.id !== id)];
     return clone(tender);
   },
   async createTender(input: Pick<Tender, "title" | "department" | "closingDate">): Promise<Tender> {
-    await wait(250);
-    const tender: Tender = { ...createTender(), ...input, id: `tender-${Date.now()}`, reference: `TND-${new Date().getFullYear()}-${String(90 + mockTenders.length).padStart(4, "0")}`, status: "Draft", criteriaLocked: false, criteria: [], bidders: [], results: [], updatedAt: "Just now" };
+    const bidNumber = `TND-${new Date().getFullYear()}-${Date.now()}`;
+    const record = await tendersApi.create(
+      input.title,
+      bidNumber,
+      input.department,
+      input.closingDate,
+    );
+    const tender: Tender = {
+      ...fromTenderRecord(record),
+      ...input,
+      id: record.id,
+      reference: record.bid_number,
+      status: "Draft",
+      criteriaLocked: false,
+      criteria: [],
+      bidders: [],
+      results: [],
+      updatedAt: "Just now",
+    };
     mockTenders = [tender, ...mockTenders];
     return clone(tender);
   },
-  async saveCriteria(id: string, criteria: Criterion[]): Promise<Tender> {
+  async saveCriteria(id: string, criteria: LegacyCriterion[]): Promise<Tender> {
     await wait(240);
-    mockTenders = mockTenders.map((tender) => tender.id === id ? { ...tender, criteria: clone(criteria), criteriaLocked: false } : tender);
+    mockTenders = mockTenders.map((t) => t.id === id ? { ...t, criteria: clone(criteria) } : t);
     return api.getTender(id);
   },
   async uploadCircular(id: string, fileName: string): Promise<Tender> {
     await wait(300);
-    mockTenders = mockTenders.map((tender) => tender.id === id ? { ...tender, circularFile: fileName, updatedAt: "Just now" } : tender);
+    mockTenders = mockTenders.map((t) => t.id === id ? { ...t, circularFile: fileName, updatedAt: "Just now" } : t);
     return api.getTender(id);
   },
   async lockCriteria(id: string): Promise<Tender> {
     await wait(350);
-    mockTenders = mockTenders.map((tender) => tender.id === id ? { ...tender, criteriaLocked: true, status: "In progress" } : tender);
+    mockTenders = mockTenders.map((t) => t.id === id ? { ...t, criteriaLocked: true, status: "In progress" } : t);
     return api.getTender(id);
   },
   async addBidder(id: string, name: string, files: File[]): Promise<Tender> {
-    if (!files.some((file) => file.name.toLowerCase().endsWith(".zip"))) {
-      throw new Error("A ZIP archive is required for a bidder submission.");
-    }
+    if (!files.some((f) => f.name.toLowerCase().endsWith(".zip"))) throw new Error("A ZIP archive is required.");
     const bidderId = `bidder-${Date.now()}`;
-    const archiveName = files[0]?.name.replace(/\.zip$/i, "") ?? "submission-package";
-    const listedFiles: BidderFile[] = files.length ? [
-      { path: `Technical/${archiveName}-technical-proposal.pdf`, status: "Reading", pages: 0 },
-      { path: `Financial/${archiveName}-financial-offer.pdf`, status: "Reading", pages: 0 },
-      { path: `Legal/${archiveName}-registration.pdf`, status: "Reading", pages: 0 },
-    ] : [{ path: "Submission/submission-package.zip", status: "Reading", pages: 0 }];
-    const bidder: Bidder = { id: bidderId, name, registration: `REG-${String(Date.now()).slice(-6)}`, stage: "Extracting", progress: 8, files: listedFiles };
-    mockTenders = mockTenders.map((tender) => tender.id === id ? { ...tender, bidders: [...tender.bidders, bidder], status: "In progress" } : tender);
-    await wait(120);
+    const bidder: Bidder = { id: bidderId, name, registration: `REG-${String(Date.now()).slice(-6)}`, stage: "Extracting", progress: 8, files: [{ path: `Technical/proposal.pdf`, status: "Reading", pages: 0 }] };
+    mockTenders = mockTenders.map((t) => t.id === id ? { ...t, bidders: [...t.bidders, bidder] } : t);
     for (const [stage, progress] of [["Reading", 38], ["Indexing", 72], ["Ready", 100]] as const) {
       await wait(260);
-      mockTenders = mockTenders.map((tender) => tender.id === id ? { ...tender, bidders: tender.bidders.map((item) => item.id === bidderId ? { ...item, stage, progress, files: item.files.map((file) => ({ ...file, status: "Parsed" as const, pages: Math.max(file.pages, 12) })) } : item) } : tender);
+      mockTenders = mockTenders.map((t) => t.id === id ? { ...t, bidders: t.bidders.map((b) => b.id === bidderId ? { ...b, stage, progress, files: b.files.map((f) => ({ ...f, status: "Parsed" as const, pages: 12 })) } : b) } : t);
     }
     return api.getTender(id);
   },
-  async runEvaluation(id: string, onProgress?: (completed: number, total: number, result: EvaluationResult) => void): Promise<Tender> {
+  async runEvaluation(id: string, onProgress?: (c: number, t: number, r: EvaluationResult) => void): Promise<Tender> {
     const tender = await api.getTender(id);
-    const expected = tender.criteria.length * tender.bidders.length;
     let completed = 0;
     const results: EvaluationResult[] = [];
     for (const criterion of tender.criteria) {
       for (const bidder of tender.bidders) {
         await wait(280);
-        const item = makeResults(tender).find((result) => result.criterionId === criterion.id && result.bidderId === bidder.id) ?? { criterionId: criterion.id, bidderId: bidder.id, status: "Needs Review" as const, evidence: { document: bidder.files[0]?.path.split("/").at(-1) ?? "submission.pdf", page: completed + 1, quote: criterion.sourceQuote, confidence: 0.86, reasoning: `Evidence assessed against ${criterion.title}.` } };
+        const item = makeResults(tender).find((r) => r.criterionId === criterion.id && r.bidderId === bidder.id) ?? { criterionId: criterion.id, bidderId: bidder.id, status: "Needs Review" as const, evidence: { document: "submission.pdf", page: 1, quote: criterion.sourceQuote, confidence: 0.86, reasoning: `Assessed ${criterion.title}.` } };
         results.push(item);
-        completed += 1;
-        mockTenders = mockTenders.map((current) => current.id === id ? { ...current, results: clone(results), status: "In progress" } : current);
-        onProgress?.(completed, expected, item);
+        completed++;
+        onProgress?.(completed, tender.criteria.length * tender.bidders.length, item);
       }
     }
-    mockTenders = mockTenders.map((current) => current.id === id ? { ...current, results: clone(results), status: "Under review" } : current);
+    mockTenders = mockTenders.map((t) => t.id === id ? { ...t, results: clone(results), status: "Under review" } : t);
     return api.getTender(id);
   },
   async overrideResult(id: string, criterionId: string, bidderId: string, status: Status, reason: string): Promise<Tender> {
     await wait(220);
-    const cleanReason = reason.trim();
-    if (!cleanReason) throw new Error("An override reason is required.");
-    mockTenders = mockTenders.map((tender) => tender.id !== id ? tender : { ...tender, results: tender.results.map((result) => result.criterionId === criterionId && result.bidderId === bidderId ? { ...result, override: { status, reason: cleanReason } } : result) });
+    if (!reason.trim()) throw new Error("Override reason is required.");
+    mockTenders = mockTenders.map((t) => t.id !== id ? t : { ...t, results: t.results.map((r) => r.criterionId === criterionId && r.bidderId === bidderId ? { ...r, override: { status, reason: reason.trim() } } : r) });
     return api.getTender(id);
   },
 };

@@ -1,17 +1,25 @@
 from app.config import Settings
-from app.services.llm.providers import ClaudeProvider, LLMProvider, OllamaProvider, ProviderError
+from app.services.llm.providers import ClaudeProvider, GeminiProvider, LLMProvider, OllamaProvider, OpenRouterProvider, ProviderError
 
 
 def create_llm_provider(settings: Settings) -> LLMProvider:
     """Choose the sole LLM provider from configuration and enforce privacy mode."""
     if settings.privacy_mode == "local" and settings.llm_provider != "ollama":
         raise ValueError("PRIVACY_MODE=local requires LLM_PROVIDER=ollama.")
-    if settings.privacy_mode == "cloud" and settings.llm_provider != "claude":
-        raise ValueError("PRIVACY_MODE=cloud requires LLM_PROVIDER=claude.")
+    if settings.privacy_mode == "cloud" and settings.llm_provider not in {"claude", "gemini", "openrouter"}:
+        raise ValueError("PRIVACY_MODE=cloud requires LLM_PROVIDER=claude, gemini, or openrouter.")
     if settings.llm_provider == "claude":
         if not settings.anthropic_api_key:
             raise ValueError("ANTHROPIC_API_KEY is required when LLM_PROVIDER=claude.")
         provider: LLMProvider = ClaudeProvider(settings)
+    elif settings.llm_provider == "gemini":
+        if not settings.gemini_api_key:
+            raise ValueError("GEMINI_API_KEY is required when LLM_PROVIDER=gemini.")
+        provider = GeminiProvider(settings)
+    elif settings.llm_provider == "openrouter":
+        if not settings.openrouter_api_key:
+            raise ValueError("OPENROUTER_API_KEY is required when LLM_PROVIDER=openrouter.")
+        provider = OpenRouterProvider(settings)
     else:
         provider = OllamaProvider(settings)
     if settings.privacy_mode == "redacted":

@@ -32,6 +32,8 @@ import {
   Menu,
   Search,
   Settings2,
+  Sun,
+  Moon,
   Upload,
   X,
 } from "lucide-react";
@@ -47,7 +49,15 @@ const easeOut = [0.22, 1, 0.36, 1] as const;
 export function AppShell({ children, activePage = "Design system", navigation: customNavigation, userName = "Jordan Davis", onLogout }: { children: ReactNode; activePage?: string; navigation?: ShellNavItem[]; userName?: string; onLogout?: () => void }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    const saved = window.localStorage.getItem("bidcheck-theme");
+    return saved === "light" ? "light" : "dark";
+  });
   const reducedMotion = useReducedMotion();
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("bidcheck-theme", theme);
+  }, [theme]);
   const defaultNavigation: ShellNavItem[] = [
     { label: "Overview", icon: LayoutDashboard, href: "/" },
     { label: "Tenders", icon: FolderOpen, href: "/tenders" },
@@ -94,7 +104,7 @@ export function AppShell({ children, activePage = "Design system", navigation: c
       <div className={cn("min-h-screen transition-[margin] duration-300 ease-out", collapsed ? "md:ml-19" : "md:ml-62")}>
         <header className="sticky top-0 z-20 flex h-17 items-center justify-between border-b border-[#262626] bg-black/90 px-5 backdrop-blur-xl sm:px-8">
           <div className="flex items-center gap-3 text-[13px] text-[#737373]"><button aria-label="Toggle sidebar" onClick={() => { if (window.matchMedia("(min-width: 768px)").matches) setCollapsed((value) => !value); else setMobileOpen((value) => !value); }} className="flex size-8 items-center justify-center rounded-md text-[#A3A3A3] hover:bg-[#171717] hover:text-white"><Menu size={17} /></button><span className="hidden sm:inline">Workspace</span><ChevronRight size={14} className="hidden sm:block" /><span className="font-medium text-[#FAFAFA]">{activePage}</span></div>
-          <div className="flex items-center gap-2"><button aria-label="Search" className="flex size-9 items-center justify-center rounded-md text-[#A3A3A3] hover:bg-[#171717] hover:text-white"><Search size={17} /></button><button aria-label="Notifications" className="relative flex size-9 items-center justify-center rounded-md text-[#A3A3A3] hover:bg-[#171717] hover:text-white"><Bell size={17} /><span className="absolute right-2 top-2 size-1.5 rounded-full bg-white" /></button><div className="ml-1 hidden h-6 border-l border-[#262626] sm:block" /><span className="hidden text-xs font-medium text-[#A3A3A3] sm:block">College procurement</span></div>
+          <div className="flex items-center gap-2"><button aria-label="Search" className="flex size-9 items-center justify-center rounded-md text-[#A3A3A3] hover:bg-[#171717] hover:text-white"><Search size={17} /></button><button aria-label="Notifications" className="relative flex size-9 items-center justify-center rounded-md text-[#A3A3A3] hover:bg-[#171717] hover:text-white"><Bell size={17} /><span className="absolute right-2 top-2 size-1.5 rounded-full bg-white" /></button><button type="button" aria-label={`Switch to ${theme === "dark" ? "day" : "night"} mode`} title={`Switch to ${theme === "dark" ? "day" : "night"} mode`} onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")} className="flex size-9 items-center justify-center rounded-md text-[#A3A3A3] transition-colors hover:bg-[#171717] hover:text-white">{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="ml-1 hidden h-6 border-l border-[#262626] sm:block" /><span className="hidden text-xs font-medium text-[#A3A3A3] sm:block">College procurement</span></div>
         </header>
         <main className="mx-auto w-full max-w-360 px-5 py-8 sm:px-8 lg:px-10">
           <motion.div initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={reducedMotion ? { duration: 0 } : { duration: 0.55, ease: easeOut }}>{children}</motion.div>
@@ -180,7 +190,7 @@ export function EmptyState({ title, description, action }: { title: string; desc
   return <motion.div initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={reducedMotion ? { duration: 0 } : { duration: 0.4, ease: easeOut }} className="flex min-h-52 flex-col items-center justify-center rounded-lg border border-dashed border-[#303030] bg-[#090909] px-6 py-10 text-center"><span className="mb-4 flex size-10 items-center justify-center rounded-lg border border-[#262626] bg-[#111] text-[#A3A3A3]"><FileText size={18} /></span><h3 className="text-sm font-medium text-[#FAFAFA]">{title}</h3><p className="mt-1.5 max-w-sm text-xs leading-5 text-[#737373]">{description}</p>{action && <div className="mt-4">{action}</div>}</motion.div>;
 }
 
-export function FileDropzone({ onFiles, accept = ".pdf,.doc,.docx,.zip", multiple = true }: { onFiles?: (files: File[]) => void; accept?: string; multiple?: boolean }) {
+export function FileDropzone({ onFiles, accept = ".pdf,.doc,.docx,.zip", multiple = true, sizeHint = "up to 25 MB each" }: { onFiles?: (files: File[]) => void; accept?: string; multiple?: boolean; sizeHint?: string }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
@@ -196,7 +206,7 @@ export function FileDropzone({ onFiles, accept = ".pdf,.doc,.docx,.zip", multipl
   };
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => updateFiles(Array.from(event.target.files ?? []));
   const handleDrop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); updateFiles(Array.from(event.dataTransfer.files)); };
-  return <motion.div onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleDrop} animate={dragging && !reducedMotion ? { scale: 1.01 } : { scale: 1 }} transition={spring} className={cn("rounded-lg border border-dashed px-6 py-8 text-center transition-colors", dragging ? "border-[#737373] bg-[#171717]" : "border-[#303030] bg-[#090909] hover:bg-[#0d0d0d]")}><input ref={inputRef} className="hidden" type="file" accept={accept} multiple={multiple} onChange={handleChange} /><motion.span animate={dragging && !reducedMotion ? { y: -4 } : { y: 0 }} className="mx-auto mb-3 flex size-10 items-center justify-center rounded-lg border border-[#262626] bg-[#111] text-[#A3A3A3]"><Upload size={17} /></motion.span><p className="text-sm font-medium text-[#FAFAFA]">{files.length ? `${files.length} file${files.length === 1 ? "" : "s"} selected` : "Drop tender documents here"}</p><p className="mt-1.5 text-xs text-[#737373]">Accepted: {acceptedExtensions.join(", ")} · up to 25 MB each</p>{fileError && <p role="alert" className="mt-2 text-xs text-[#c98b8b]">{fileError}</p>}
+  return <motion.div onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleDrop} animate={dragging && !reducedMotion ? { scale: 1.01 } : { scale: 1 }} transition={spring} className={cn("rounded-lg border border-dashed px-6 py-8 text-center transition-colors", dragging ? "border-[#737373] bg-[#171717]" : "border-[#303030] bg-[#090909] hover:bg-[#0d0d0d]")}><input ref={inputRef} className="hidden" type="file" accept={accept} multiple={multiple} onChange={handleChange} /><motion.span animate={dragging && !reducedMotion ? { y: -4 } : { y: 0 }} className="mx-auto mb-3 flex size-10 items-center justify-center rounded-lg border border-[#262626] bg-[#111] text-[#A3A3A3]"><Upload size={17} /></motion.span><p className="text-sm font-medium text-[#FAFAFA]">{files.length ? `${files.length} file${files.length === 1 ? "" : "s"} selected` : "Drop tender documents here"}</p><p className="mt-1.5 text-xs text-[#737373]">Accepted: {acceptedExtensions.join(", ")} · {sizeHint}</p>{fileError && <p role="alert" className="mt-2 text-xs text-[#c98b8b]">{fileError}</p>}
   <Button variant="outline" size="sm" className="mt-4" onClick={() => inputRef.current?.click()}>Browse files</Button></motion.div>;
 }
 
